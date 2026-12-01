@@ -225,3 +225,9 @@ damaging vehicles.
 - `truck.hpp`: steering, trailer articulation, coupling, collisions, and yard boundaries.
 - `tests.cpp`: standalone movement, trailer, and collision checks, with no testing framework required.
 - `build.ps1`: local MSVC build, optional checks, and launch.
+
+## License
+
+Truck Yard is free to use, copy, modify and share under the [MIT License](LICENSE).
+Any resemblance to real companies, places or other works is purely
+coincidental; see [NOTICE.md](NOTICE.md).
