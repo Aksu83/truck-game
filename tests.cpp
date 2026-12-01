@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <iostream>
 
+#include "scores.hpp"
 #include "truck.hpp"
 
 namespace {
@@ -10,6 +11,88 @@ void check(bool condition, const char* message) {
         std::cerr << "FAIL: " << message << '\n';
         std::exit(1);
     }
+}
+
+std::string read_all(const std::wstring& path) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return {};
+    char buffer[4096];
+    DWORD read = 0;
+    const BOOL ok = ReadFile(file, buffer, sizeof(buffer), &read, nullptr);
+    CloseHandle(file);
+    return ok ? std::string(buffer, read) : std::string();
+}
+
+bool write_all(const std::wstring& path, const std::string& text) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    const BOOL ok = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    CloseHandle(file);
+    return ok && written == text.size();
+}
+
+void check_scores() {
+    using namespace truck_game;
+    BestTimes parsed;
+    const int bad = parse_best_times(
+        "# header\r\nCM2-04821\t83450\t2026-12-01\r\nCM2-04821\t90000\t2026-11-30\nbad line\n"
+        "SM3-00007\t12x\nFL1-00001\t0\ncm1-00001\t500\n\nFS1-00042\t61000\n",
+        parsed);
+    check(bad == 4 && parsed.size() == 2 && parsed[L"CM2-04821"].ms == 83450 &&
+              parsed[L"CM2-04821"].date == L"2026-12-01" && parsed[L"FS1-00042"].ms == 61000,
+          "best-times parser keeps the fastest valid line per code and counts bad lines");
+    BestTimes reparsed;
+    check(parse_best_times(format_best_times(parsed), reparsed) == 0 && reparsed.size() == 2 &&
+              reparsed[L"CM2-04821"].ms == 83450 && reparsed[L"FS1-00042"].date.empty(),
+          "best-times format round-trips");
+    check(to_ms(83.4504f) == 83450 && to_ms(0.0f) == 0, "times convert to whole milliseconds");
+    check(!improve_best(parsed, L"CM2-04821", 83450, L"x") && !improve_best(parsed, L"CM2-04821", 90000, L"x") &&
+              improve_best(parsed, L"CM2-04821", 80000, L"2026-12-02") && parsed[L"CM2-04821"].ms == 80000,
+          "only a strictly faster time replaces a best time");
+
+    wchar_t temp[MAX_PATH];
+    check(GetTempPathW(MAX_PATH, temp) > 0, "temp folder available");
+    const std::wstring folder = std::wstring(temp) + L"truck-score-test-" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring path = folder + L"\\best-times.txt";
+    BestTimes first_run;
+    check(load_best_times(path, first_run).missing && first_run.empty(), "missing file loads as no times");
+    improve_best(first_run, L"SM3-00007", 120500, L"2026-12-01");
+    std::wstring error;
+    check(save_best_times(path, first_run, error) && error.empty(), "best time saves and creates its folder");
+
+    BestTimes second_run;
+    const ScoreLoad reload = load_best_times(path, second_run);
+    check(reload.ok && !reload.missing && reload.bad_lines == 0 && second_run.size() == 1 &&
+              second_run[L"SM3-00007"].ms == 120500 && second_run[L"SM3-00007"].date == L"2026-12-01",
+          "a restarted game reloads the saved best time");
+
+    BestTimes other_window = first_run;
+    improve_best(other_window, L"CL2-00100", 99000, L"2026-12-01");
+    check(save_best_times(path, other_window, error), "a second game window saves");
+    improve_best(second_run, L"SM3-00007", 110000, L"2026-12-02");
+    check(save_best_times(path, second_run, error) && second_run.size() == 2, "saving merges other windows' times");
+    BestTimes third_run;
+    load_best_times(path, third_run);
+    check(third_run.size() == 2 && third_run[L"SM3-00007"].ms == 110000 && third_run[L"CL2-00100"].ms == 99000,
+          "merged file keeps every level's fastest time");
+
+    check(write_all(path, read_all(path) + "garbage\n"), "damage the score file");
+    BestTimes damaged;
+    check(load_best_times(path, damaged).bad_lines == 1 && damaged.size() == 2, "damaged lines are skipped");
+    check(save_best_times(path, damaged, error) && read_all(path + L".bak").find("garbage") != std::string::npos,
+          "a damaged file is backed up before it is rewritten");
+
+    BestTimes blocked;
+    improve_best(blocked, L"FS1-00001", 1000, L"");
+    const std::wstring not_a_folder = path + L"\\best-times.txt";
+    check(!save_best_times(not_a_folder, blocked, error) && !error.empty() && blocked.size() == 1,
+          "an unwritable location reports an error and keeps the time in memory");
+
+    DeleteFileW(path.c_str());
+    DeleteFileW((path + L".bak").c_str());
+    RemoveDirectoryW(folder.c_str());
+    std::cout << "Best-time storage checks passed.\n";
 }
 
 bool close(float a, float b) {
@@ -748,5 +831,6 @@ int main() {
     check_trailers();
     check_collision_protection();
     check_full_trailer();
+    check_scores();
     std::cout << "All movement, trailer, and collision checks passed.\n";
 }

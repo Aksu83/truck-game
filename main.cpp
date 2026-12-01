@@ -11,6 +11,7 @@
 #include <random>
 #include <string>
 #include <vector>
+#include "scores.hpp"
 #include "yard.hpp"
 
 namespace {
@@ -37,7 +38,17 @@ tg::MovementBlock movement_block = tg::MovementBlock::none;
 int zoom_mode = 1;
 float camera_x = 0.0f;
 float camera_y = 0.0f;
-std::map<std::wstring, float> best_times;
+tg::BestTimes best_times;
+std::wstring scores_path;
+std::wstring scores_status;
+bool scores_error = false;
+bool scores_warning = false;
+bool scores_dirty = false;
+bool last_run_record = false;
+bool show_scores = false;
+int scores_selected = 0;
+int scores_scroll = 0;
+constexpr int scores_rows = 12;
 bool entering_code = false;
 bool show_objectives = true;
 bool swallow_char = false;
@@ -65,6 +76,8 @@ std::wstring format_time(float seconds) {
     std::swprintf(text, 32, L"%d:%05.2f", minutes, seconds - 60.0f * static_cast<float>(minutes));
     return text;
 }
+
+std::wstring format_ms(std::uint32_t ms) { return format_time(static_cast<float>(ms) / 1000.0f); }
 
 std::wstring current_code() { return tg::level_code(current_level.config); }
 
@@ -935,7 +948,7 @@ void draw_hud(HDC dc) {
     label(dc, 492, 36, detail, small_font, RGB(158, 180, 187));
 
     const auto best = best_times.find(current_code());
-    std::wstring best_text = L"BEST  " + (best == best_times.end() ? std::wstring(L"--") : format_time(best->second));
+    std::wstring best_text = L"BEST  " + (best == best_times.end() ? std::wstring(L"--") : format_ms(best->second.ms));
     label(dc, 1060, 24, best_text, body_font, RGB(158, 180, 187));
     const std::wstring time = mission.entered ? format_time(mission.time) : L"0:00.00";
     box(dc, 1300, 10, 284, 46, mission.finished ? RGB(35, 79, 69) : RGB(35, 49, 61), 12);
@@ -946,7 +959,7 @@ void draw_hud(HDC dc) {
     box(dc, 0, view_bottom, tg::canvas_width, bottom_bar, RGB(19, 32, 44));
     label(dc, 20, view_bottom + 6,
           L"ARROWS drive   T release/hitch   R restart   1/2/3 rig   Y yard size   D difficulty   N new yard   "
-          L"C/Enter type code   Ctrl+C copy   Ctrl+V paste   TAB zoom   H objectives   ESC quit",
+          L"C/Enter type code   Ctrl+C copy   Ctrl+V paste   TAB zoom   H objectives   B best times   ESC quit",
           small_font, RGB(200, 215, 216));
     std::wstring message;
     switch (movement_block) {
@@ -972,10 +985,91 @@ void draw_hud(HDC dc) {
     label(dc, tg::canvas_width - 260, view_bottom + 30, zooms[zoom_mode], small_font, RGB(158, 180, 187), TA_RIGHT);
 }
 
+std::vector<std::wstring> score_codes() {
+    std::vector<std::wstring> codes;
+    for (const auto& entry : best_times) codes.push_back(entry.first);
+    return codes;
+}
+
+void select_score(int index, int count) {
+    scores_selected = count == 0 ? 0 : std::clamp(index, 0, count - 1);
+    if (scores_selected < scores_scroll) scores_scroll = scores_selected;
+    if (scores_selected >= scores_scroll + scores_rows) scores_scroll = scores_selected - scores_rows + 1;
+    scores_scroll = std::clamp(scores_scroll, 0, std::max(0, count - scores_rows));
+}
+
+void open_scores() {
+    const auto codes = score_codes();
+    const auto here = std::find(codes.begin(), codes.end(), current_code());
+    scores_scroll = 0;
+    select_score(here == codes.end() ? 0 : static_cast<int>(here - codes.begin()), static_cast<int>(codes.size()));
+    show_scores = true;
+    input = {};
+}
+
+void draw_scores(HDC dc, int cx, int cy) {
+    const int width = 900;
+    const int height = 140 + scores_rows * 30 + 96;
+    const int x = cx - width / 2;
+    const int y = cy - height / 2;
+    panel(dc, x, y, width, height);
+    label(dc, cx, y + 14, L"BEST TIMES", title_font, RGB(240, 196, 52), TA_CENTER);
+    const auto codes = score_codes();
+    const int count = static_cast<int>(codes.size());
+    const int cols[] = {x + 34, x + 180, x + 440, x + 570, x + 700, x + 866};
+    const int header_y = y + 66;
+    label(dc, cols[0], header_y, L"LEVEL", small_font, RGB(158, 180, 187));
+    label(dc, cols[1], header_y, L"RIG", small_font, RGB(158, 180, 187));
+    label(dc, cols[2], header_y, L"YARD", small_font, RGB(158, 180, 187));
+    label(dc, cols[3], header_y, L"DIFFICULTY", small_font, RGB(158, 180, 187));
+    label(dc, cols[4], header_y, L"SET ON", small_font, RGB(158, 180, 187));
+    label(dc, cols[5], header_y, L"TIME", small_font, RGB(158, 180, 187), TA_RIGHT);
+    box(dc, x + 20, header_y + 24, width - 40, 2, RGB(52, 68, 80));
+    const int list_y = header_y + 34;
+    if (count == 0) {
+        label(dc, cx, list_y + 80, L"No best times yet.", body_font, RGB(239, 245, 242), TA_CENTER);
+        label(dc, cx, list_y + 110, L"Finish a job (drive out of the gate) to set one.", small_font,
+              RGB(158, 180, 187), TA_CENTER);
+    }
+    const std::wstring here = current_code();
+    for (int row = 0; row < scores_rows && scores_scroll + row < count; ++row) {
+        const int index = scores_scroll + row;
+        const std::wstring& code = codes[static_cast<std::size_t>(index)];
+        const tg::BestTime& best = best_times[code];
+        const int ry = list_y + row * 30;
+        if (index == scores_selected) box(dc, x + 20, ry - 2, width - 40, 28, RGB(44, 66, 82), 8);
+        const COLORREF color = code == here ? RGB(255, 236, 140) : RGB(239, 245, 242);
+        label(dc, cols[0], ry, code, body_font, color);
+        tg::LevelConfig config;
+        if (tg::parse_level_code(code, config)) {
+            label(dc, cols[1], ry + 2, rig_name(config.rig), small_font, color);
+            label(dc, cols[2], ry + 2, size_name(config.size), small_font, color);
+            label(dc, cols[3], ry + 2, std::to_wstring(config.difficulty), small_font, color);
+        }
+        label(dc, cols[4], ry + 2, best.date.empty() ? std::wstring(L"--") : best.date, small_font, color);
+        label(dc, cols[5], ry, format_ms(best.ms), body_font, color, TA_RIGHT);
+    }
+    const int footer_y = y + height - 64;
+    wchar_t counter[64];
+    std::swprintf(counter, 64, count > scores_rows ? L"%d levels  \x00B7  %d-%d shown" : L"%d levels", count,
+                  scores_scroll + 1, std::min(count, scores_scroll + scores_rows));
+    label(dc, x + 34, footer_y - 26, counter, small_font, RGB(158, 180, 187));
+    label(dc, x + width - 34, footer_y - 26,
+          L"Up/Down select  \x00B7  Enter play level  \x00B7  B or Esc close", small_font, RGB(158, 180, 187),
+          TA_RIGHT);
+    std::wstring status = scores_status.size() > 110 ? scores_status.substr(0, 107) + L"..." : scores_status;
+    label(dc, x + 34, footer_y, status, small_font,
+          scores_error ? RGB(255, 140, 120) : scores_warning ? RGB(240, 196, 52) : RGB(118, 150, 140));
+    label(dc, x + 34, footer_y + 24, L"File: " + (scores_path.empty() ? std::wstring(L"unavailable") : scores_path),
+          small_font, RGB(118, 150, 140));
+}
+
 void draw_overlays(HDC dc) {
     const int cx = tg::canvas_width / 2;
     const int cy = view_top + view_height / 2;
-    if (entering_code) {
+    if (show_scores) {
+        draw_scores(dc, cx, cy);
+    } else if (entering_code) {
         panel(dc, cx - 280, cy - 100, 560, 200);
         label(dc, cx, cy - 82, L"ENTER LEVEL CODE", body_font, RGB(239, 245, 242), TA_CENTER);
         box(dc, cx - 200, cy - 40, 400, 56, RGB(12, 20, 28), 12);
@@ -985,17 +1079,21 @@ void draw_overlays(HDC dc) {
         label(dc, cx, cy + 58, L"Enter loads  \x00B7  Esc cancels  \x00B7  Ctrl+V pastes", small_font,
               RGB(158, 180, 187), TA_CENTER);
     } else if (mission.finished) {
-        panel(dc, cx - 260, cy - 120, 520, 220);
+        panel(dc, cx - 260, cy - 120, 520, 244);
         label(dc, cx, cy - 104, L"JOB COMPLETE", title_font, RGB(150, 240, 190), TA_CENTER);
         label(dc, cx, cy - 52, format_time(mission.time), code_font, RGB(239, 245, 242), TA_CENTER);
         const auto best = best_times.find(current_code());
-        const bool record = best == best_times.end() || best->second >= mission.time;
-        label(dc, cx, cy - 6, record ? L"Session best for this code!" : L"Best: " + format_time(best->second),
+        label(dc, cx, cy - 6,
+              last_run_record || best == best_times.end() ? std::wstring(L"New best time for this code!")
+                                                          : L"Best: " + format_ms(best->second.ms),
               body_font, RGB(240, 196, 52), TA_CENTER);
         label(dc, cx, cy + 26, L"Share code " + current_code() + L" so others can race the same yard.",
               small_font, RGB(200, 215, 216), TA_CENTER);
-        label(dc, cx, cy + 54, L"R replay  \x00B7  N new yard  \x00B7  Ctrl+C copy code", small_font,
-              RGB(158, 180, 187), TA_CENTER);
+        label(dc, cx, cy + 54, L"R replay  \x00B7  N new yard  \x00B7  Ctrl+C copy code  \x00B7  B best times",
+              small_font, RGB(158, 180, 187), TA_CENTER);
+        label(dc, cx, cy + 80, scores_error ? L"Best time NOT saved to disk - press B for details."
+                                            : L"Best times are saved on this computer.",
+              small_font, scores_error ? RGB(255, 140, 120) : RGB(118, 150, 140), TA_CENTER);
     } else if (!focused) {
         panel(dc, cx - 190, cy - 44, 380, 88);
         label(dc, cx, cy - 28, L"Paused - click the window to drive", body_font, RGB(239, 245, 242), TA_CENTER);
@@ -1035,6 +1133,7 @@ void update_title() {
 void restart(const std::wstring& message) {
     rig = tg::start_rig(current_level);
     mission = tg::start_mission(current_level);
+    last_run_record = false;
     input = {};
     moving = false;
     movement_block = tg::MovementBlock::none;
@@ -1130,10 +1229,24 @@ void handle_events(unsigned events) {
                                           : L"Loaded! Finish the remaining work.");
     }
     if (events & tg::event_finished) {
-        const std::wstring code = current_code();
-        const auto best = best_times.find(code);
-        if (best == best_times.end() || mission.time < best->second) best_times[code] = mission.time;
-        show_notice(L"Job complete in " + format_time(mission.time) + L"!");
+        last_run_record = tg::improve_best(best_times, current_code(), tg::to_ms(mission.time), tg::today_date());
+        std::wstring text = L"Job complete in " + format_time(mission.time) + L"!";
+        if (last_run_record || scores_dirty) {
+            std::wstring error;
+            if (tg::save_best_times(scores_path, best_times, error)) {
+                scores_dirty = false;
+                scores_error = false;
+                scores_warning = false;
+                scores_status = L"Saved on this computer.";
+                if (last_run_record) text += L" New best time saved.";
+            } else {
+                scores_dirty = true;
+                scores_error = true;
+                scores_status = L"Not saved: " + error;
+                text += L" Couldn't save the best time: " + error;
+            }
+        }
+        show_notice(text);
     }
 }
 
@@ -1148,6 +1261,25 @@ void handle_code_key(HWND window, WPARAM key) {
     } else if (ctrl && key == 'V') {
         code_text = clipboard_text(window);
         swallow_char = true;
+    }
+    last_tick = Clock::now();
+}
+
+void handle_scores_key(WPARAM key) {
+    const auto codes = score_codes();
+    const int count = static_cast<int>(codes.size());
+    switch (key) {
+    case VK_UP: select_score(scores_selected - 1, count); break;
+    case VK_DOWN: select_score(scores_selected + 1, count); break;
+    case VK_PRIOR: select_score(scores_selected - scores_rows, count); break;
+    case VK_NEXT: select_score(scores_selected + scores_rows, count); break;
+    case VK_HOME: select_score(0, count); break;
+    case VK_END: select_score(count - 1, count); break;
+    case VK_RETURN:
+        if (count > 0 && try_load_code(codes[static_cast<std::size_t>(scores_selected)])) show_scores = false;
+        break;
+    case 'B': case VK_ESCAPE: show_scores = false; break;
+    default: break;
     }
     last_tick = Clock::now();
 }
@@ -1198,6 +1330,7 @@ void handle_key(HWND window, WPARAM key, bool first_press) {
         break;
     }
     case 'H': show_objectives = !show_objectives; break;
+    case 'B': open_scores(); break;
     case VK_TAB:
         zoom_mode = (zoom_mode + 1) % 3;
         update_camera();
@@ -1259,6 +1392,10 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM key, LPARAM detai
             if (pressed) handle_code_key(window, key);
             return 0;
         }
+        if (show_scores) {
+            if (pressed) handle_scores_key(key);
+            return 0;
+        }
         switch (key) {
         case VK_LEFT: input.left = pressed; break;
         case VK_RIGHT: input.right = pressed; break;
@@ -1274,7 +1411,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM key, LPARAM detai
         const auto now = Clock::now();
         const float seconds = std::min(std::chrono::duration<float>(now - last_tick).count(), 0.05f);
         last_tick = now;
-        if (focused && !entering_code) {
+        if (focused && !entering_code && !show_scores) {
             pending_seconds += seconds;
             moving = false;
             movement_block = tg::MovementBlock::none;
@@ -1379,6 +1516,25 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int show_
         config.number = random_number();
     }
     if (!load_level(config)) return 1;
+    {
+        std::wstring error;
+        scores_path = tg::default_best_times_path(error);
+        const tg::ScoreLoad loaded = scores_path.empty() ? tg::ScoreLoad{false, false, 0, error}
+                                                         : tg::load_best_times(scores_path, best_times);
+        scores_error = !loaded.ok;
+        if (!loaded.ok) {
+            scores_status = L"Best times unavailable: " + loaded.error;
+            show_notice(L"Couldn't load best times (press B for details). New times may not be saved.");
+        } else if (loaded.bad_lines > 0) {
+            scores_warning = true;
+            scores_status = L"Skipped " + std::to_wstring(loaded.bad_lines) +
+                            L" unreadable line(s). A .bak copy of the file is kept on the next save.";
+            show_notice(L"Some saved best times were unreadable and were skipped (press B for details).");
+        } else {
+            scores_status = loaded.missing ? L"Best times are saved here when you finish a job."
+                                           : L"Saved on this computer.";
+        }
+    }
     title_font = make_font(30, FW_BOLD);
     code_font = make_font(32, FW_BOLD);
     body_font = make_font(19, FW_SEMIBOLD);

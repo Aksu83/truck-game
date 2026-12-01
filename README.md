@@ -146,9 +146,24 @@ the clipboard, or **C**/**Enter** to type one. You can also start with one:
 .\build\truck.exe FM2-04821
 ```
 
-The best time per code is remembered while the game is running. **R** restarts
-the level and clears the clock. Changing rig, size, difficulty, or level loads a
-different code with a fresh clock, so a time always belongs to one complete run.
+Your best time for each code is saved on this computer, so it is still there
+after you close and reopen the game. Press **B** to open the **Best times**
+popup: it lists every level you have finished with its rig, yard size,
+difficulty, date and fastest time. Use Up/Down to select a level and Enter to
+play it; B or Esc closes it. The game is paused while the popup is open.
+**R** restarts the level and clears the clock. Changing rig, size, difficulty,
+or level loads a different code with a fresh clock, so a time always belongs
+to one complete run.
+
+Best times are stored in `%LOCALAPPDATA%\TruckYard\best-times.txt` (one
+`CODE<TAB>milliseconds<TAB>date` line per level). Only a faster time replaces
+a saved one. Saving merges with times saved by other open game windows, and the
+file is replaced in one step so a crash can't leave it half-written. If the file
+can't be read or written, the status line and the Best times popup say so and
+the time is kept for the rest of the session; the game retries the save at the
+next finished job. Unreadable lines are skipped, and the original file is
+copied to `best-times.txt.bak` before it is rewritten. Delete the file to
+reset all best times.
 
 ## Tight bays (difficulty 3)
 
@@ -182,11 +197,12 @@ and all but one certified; that one loads the verified safe layout instead.
 | Ctrl+C / Ctrl+V | Copy the code / load a code from the clipboard |
 | Tab | Camera: wide, close, or whole yard |
 | H | Show or hide objectives |
+| B | Best times popup (Up/Down select, Enter play, B/Esc close) |
 | R | Restart the level |
-| Esc | Quit |
+| Esc | Quit (or close the open popup) |
 
-The game and clock pause while the window is unfocused or a code is being
-typed. The window fills most of the screen and keeps a 16:9 view; the camera
+The game and clock pause while the window is unfocused, a code is being
+typed, or the Best times popup is open. The window fills most of the screen and keeps a 16:9 view; the camera
 follows the truck.
 
 ## Driving model
@@ -209,7 +225,8 @@ damaging vehicles.
 
 ## Limitations
 
-- Best times are kept only for the current session.
+- Best times are stored per Windows user on this computer only; there is no
+  online leaderboard. Compare times by sharing level codes.
 - Codes are deterministic for the same game build; builds made with a
   different compiler could generate slightly different yards.
 - Obstacles and buildings are axis-aligned rectangles.
@@ -223,7 +240,8 @@ damaging vehicles.
 - `yard_access.hpp`: runtime full-job access certification and validated fallback selection.
 - `yard_tests.cpp`: determinism, access, mission, and timer checks plus scripted drives of generated jobs.
 - `truck.hpp`: steering, trailer articulation, coupling, collisions, and yard boundaries.
-- `tests.cpp`: standalone movement, trailer, and collision checks, with no testing framework required.
+- `scores.hpp`: local best-time file format, loading, and safe saving.
+- `tests.cpp`: standalone movement, trailer, collision, and best-time storage checks, with no testing framework required.
 - `build.ps1`: local MSVC build, optional checks, and launch.
 
 ## License
