@@ -4,6 +4,17 @@ A small, native Windows C++ game. Drive a truck with a center-axle cargo trailer
 a semitruck with a box trailer, or a truck with a full trailer through generated
 top-down factory yards, reversing into loading bays against the clock. No game engine, downloaded assets, or third-party libraries are required.
 
+## Screenshots
+
+![Semitruck driving through a distribution centre yard toward its lit unloading door](screenshots/semitruck-in-yard.png)
+
+| | |
+|---|---|
+| ![Hard level at the gate with a tight bay that needs a 90° reverse](screenshots/tight-bay-gate.png) | ![Whole-yard zoom of a chemical plant with docks on the right and a truck with a full trailer at the gate](screenshots/full-trailer-whole-yard.png) |
+| Level `SM3-00007`: semitruck at the gate of a tight hard yard | Level `FM3-00002`: full trailer, whole-yard zoom (**Tab**) |
+| ![Truck with a center-axle trailer at a left-side gate next to the filling hall](screenshots/center-axle-trailer-start.png) | ![Best times popup listing saved level codes, rigs and times](screenshots/best-times.png) |
+| Level `CM2-00012`: truck with center-axle trailer | Best times popup (**B**) with sample times |
+
 ## Download and play
 
 No build is needed to play. Requires 64-bit Windows 10 or later.
@@ -243,6 +254,7 @@ damaging vehicles.
 - `scores.hpp`: local best-time file format, loading, and safe saving.
 - `tests.cpp`: standalone movement, trailer, collision, and best-time storage checks, with no testing framework required.
 - `build.ps1`: local MSVC build, optional checks, and launch.
+- `screenshots/`: gameplay images shown in this README.
 
 ## License
 
